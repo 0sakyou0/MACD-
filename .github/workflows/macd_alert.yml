@@ -27,4 +27,4 @@ jobs:
           MAIL_USER: ${{ secrets.MAIL_USER }}
           MAIL_PASS: ${{ secrets.MAIL_PASS }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
-          TEST_MAIL: "true"
+          TEST_MAIL: ${{ inputs.test_mail }}
