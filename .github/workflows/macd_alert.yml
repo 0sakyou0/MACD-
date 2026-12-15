@@ -9,7 +9,6 @@ on:
         description: "テストメールを送る"
         type: boolean
         default: false
-
 jobs:
   check:
     runs-on: ubuntu-latest
