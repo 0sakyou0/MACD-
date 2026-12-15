@@ -1,7 +1,5 @@
 """ドル円 1時間足 MACDクロス通知(メール)
-
-直近で「確定した」1時間足でMACDとシグナルがクロスしたらメールを送る。
-GitHub Actionsで毎時実行する前提。
+直近の確定足を複数本チェックし、未通知のクロスをまとめて通知する。
 """
 import os
 import smtplib
@@ -14,6 +12,8 @@ import yfinance as yf
 
 SYMBOL = "USDJPY=X"
 FAST, SLOW, SIGNAL = 12, 26, 9
+LOOKBACK = 6
+STATE_FILE = "last_alert.txt"
 JST = timezone(timedelta(hours=9))
 
 
@@ -22,7 +22,6 @@ def fetch_closed_bars() -> pd.DataFrame:
     if df.empty:
         raise RuntimeError("価格データを取得できませんでした")
     now = datetime.now(timezone.utc)
-    # 最後の足がまだ形成中なら除外する
     if df.index[-1].to_pydatetime() + timedelta(hours=1) > now:
         df = df.iloc[:-1]
     return df
@@ -38,13 +37,23 @@ def add_macd(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def detect_cross(df: pd.DataFrame):
-    prev, cur = df["diff"].iloc[-2], df["diff"].iloc[-1]
-    if prev <= 0 < cur:
-        return "ゴールデンクロス(上昇転換)"
-    if prev >= 0 > cur:
-        return "デッドクロス(下落転換)"
-    return None
+def find_crosses(df: pd.DataFrame):
+    result = []
+    for i in range(len(df) - LOOKBACK, len(df)):
+        prev, cur = df["diff"].iloc[i - 1], df["diff"].iloc[i]
+        if prev <= 0 < cur:
+            result.append((df.index[i], "ゴールデンクロス(上昇転換)", df.iloc[i]))
+        elif prev >= 0 > cur:
+            result.append((df.index[i], "デッドクロス(下落転換)", df.iloc[i]))
+    return result
+
+
+def read_state():
+    try:
+        with open(STATE_FILE) as f:
+            return pd.Timestamp(f.read().strip())
+    except (FileNotFoundError, ValueError):
+        return pd.Timestamp(datetime.now(timezone.utc) - timedelta(hours=3))
 
 
 def send_mail(subject: str, body: str) -> None:
@@ -68,27 +77,29 @@ def main() -> int:
 
     df = add_macd(fetch_closed_bars())
     last = df.iloc[-1]
-    bar_time = df.index[-1].tz_convert(JST).strftime("%m/%d %H:%M")
     print(
-        f"足の開始 {bar_time} JST / 終値 {last['Close']:.3f} / "
-        f"MACD {last['macd']:.4f} / Signal {last['signal']:.4f}"
+        f"最新の確定足 {df.index[-1].tz_convert(JST):%m/%d %H:%M} JST / "
+        f"終値 {last['Close']:.3f}"
     )
 
-    cross = detect_cross(df)
-    if cross:
-        subject = f"【USD/JPY 1時間足】MACD {cross}"
-        body = (
-            f"{cross}\n"
-            f"対象の足: {bar_time} JST 開始の1時間足\n"
-            f"終値: {last['Close']:.3f}\n"
-            f"MACD: {last['macd']:.4f}\n"
-            f"Signal: {last['signal']:.4f}\n\n"
-            "※売買判断はGMO外貨のチャートで確認してください。"
+    cutoff = read_state()
+    new = [c for c in find_crosses(df) if c[0] > cutoff]
+    if not new:
+        print("未通知のクロスなし")
+        return 0
+
+    lines = []
+    for t, label, row in new:
+        lines.append(
+            f"{label}\n"
+            f"  足の開始: {t.tz_convert(JST):%m/%d %H:%M} JST\n"
+            f"  終値: {row['Close']:.3f}\n"
         )
-        send_mail(subject, body)
-        print("通知しました:", cross)
-    else:
-        print("クロスなし")
+    body = "\n".join(lines) + "\n※売買判断はGMO外貨のチャートで確認してください。"
+    send_mail(f"【USD/JPY 1時間足】MACD {new[-1][1]}", body)
+    with open(STATE_FILE, "w") as f:
+        f.write(new[-1][0].isoformat())
+    print(f"{len(new)}件通知しました")
     return 0
 
 
