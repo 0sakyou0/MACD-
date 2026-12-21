@@ -1,5 +1,5 @@
-"""ドル円 1時間足 MACDクロス通知(メール)
-直近の確定足を複数本チェックし、未通知のクロスをまとめて通知する。
+"""ドル円 1時間足 MACDヒストグラム反転通知(メール)
+直近の確定足を複数本チェックし、未通知の反転をまとめて通知する。
 """
 import os
 import smtplib
@@ -33,18 +33,19 @@ def add_macd(df: pd.DataFrame) -> pd.DataFrame:
         span=SLOW, adjust=False
     ).mean()
     df["signal"] = df["macd"].ewm(span=SIGNAL, adjust=False).mean()
-    df["diff"] = df["macd"] - df["signal"]
+    df["hist"] = df["macd"] - df["signal"]
     return df
 
 
-def find_crosses(df: pd.DataFrame):
+def find_reversals(df: pd.DataFrame):
     result = []
     for i in range(len(df) - LOOKBACK, len(df)):
-        prev, cur = df["diff"].iloc[i - 1], df["diff"].iloc[i]
-        if prev <= 0 < cur:
-            result.append((df.index[i], "ゴールデンクロス(上昇転換)", df.iloc[i]))
-        elif prev >= 0 > cur:
-            result.append((df.index[i], "デッドクロス(下落転換)", df.iloc[i]))
+        d_prev = df["hist"].iloc[i - 1] - df["hist"].iloc[i - 2]
+        d_cur = df["hist"].iloc[i] - df["hist"].iloc[i - 1]
+        if d_prev <= 0 < d_cur:
+            result.append((df.index[i], "ヒストグラム上向き反転(買い方向)", df.iloc[i]))
+        elif d_prev >= 0 > d_cur:
+            result.append((df.index[i], "ヒストグラム下向き反転(売り方向)", df.iloc[i]))
     return result
 
 
@@ -79,13 +80,13 @@ def main() -> int:
     last = df.iloc[-1]
     print(
         f"最新の確定足 {df.index[-1].tz_convert(JST):%m/%d %H:%M} JST / "
-        f"終値 {last['Close']:.3f}"
+        f"終値 {last['Close']:.3f} / ヒストグラム {last['hist']:.4f}"
     )
 
     cutoff = read_state()
-    new = [c for c in find_crosses(df) if c[0] > cutoff]
+    new = [c for c in find_reversals(df) if c[0] > cutoff]
     if not new:
-        print("未通知のクロスなし")
+        print("未通知の反転なし")
         return 0
 
     lines = []
@@ -94,6 +95,7 @@ def main() -> int:
             f"{label}\n"
             f"  足の開始: {t.tz_convert(JST):%m/%d %H:%M} JST\n"
             f"  終値: {row['Close']:.3f}\n"
+            f"  ヒストグラム: {row['hist']:.4f}\n"
         )
     body = "\n".join(lines) + "\n※売買判断はGMO外貨のチャートで確認してください。"
     send_mail(f"【USD/JPY 1時間足】MACD {new[-1][1]}", body)
