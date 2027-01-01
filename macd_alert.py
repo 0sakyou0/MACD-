@@ -1,4 +1,4 @@
-"""ドル円 1時間足 MACDヒストグラム反転通知(メール)
+"""ドル円 15分足 MACDヒストグラム反転通知(メール)
 直近の確定足を複数本チェックし、未通知の反転をまとめて通知する。
 """
 import os
@@ -11,18 +11,20 @@ import pandas as pd
 import yfinance as yf
 
 SYMBOL = "USDJPY=X"
+INTERVAL = "15m"
+BAR_MINUTES = 15
 FAST, SLOW, SIGNAL = 12, 26, 9
-LOOKBACK = 6
+LOOKBACK = 8
 STATE_FILE = "last_alert.txt"
 JST = timezone(timedelta(hours=9))
 
 
 def fetch_closed_bars() -> pd.DataFrame:
-    df = yf.Ticker(SYMBOL).history(period="10d", interval="1h")
+    df = yf.Ticker(SYMBOL).history(period="10d", interval=INTERVAL)
     if df.empty:
         raise RuntimeError("価格データを取得できませんでした")
     now = datetime.now(timezone.utc)
-    if df.index[-1].to_pydatetime() + timedelta(hours=1) > now:
+    if df.index[-1].to_pydatetime() + timedelta(minutes=BAR_MINUTES) > now:
         df = df.iloc[:-1]
     return df
 
@@ -54,7 +56,7 @@ def read_state():
         with open(STATE_FILE) as f:
             return pd.Timestamp(f.read().strip())
     except (FileNotFoundError, ValueError):
-        return pd.Timestamp(datetime.now(timezone.utc) - timedelta(hours=3))
+        return pd.Timestamp(datetime.now(timezone.utc) - timedelta(hours=1))
 
 
 def send_mail(subject: str, body: str) -> None:
@@ -98,7 +100,7 @@ def main() -> int:
             f"  ヒストグラム: {row['hist']:.4f}\n"
         )
     body = "\n".join(lines) + "\n※売買判断はGMO外貨のチャートで確認してください。"
-    send_mail(f"【USD/JPY 1時間足】MACD {new[-1][1]}", body)
+    send_mail(f"【USD/JPY 15分足】MACD {new[-1][1]}", body)
     with open(STATE_FILE, "w") as f:
         f.write(new[-1][0].isoformat())
     print(f"{len(new)}件通知しました")
